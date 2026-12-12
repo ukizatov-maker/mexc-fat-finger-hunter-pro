@@ -66,17 +66,16 @@ def rest():
    d=get('exchangeInfo')['symbols']
    with L:
     meta.clear();meta.update({x['symbol']:{'priceUnit':next((f['tickSize'] for f in x['filters'] if f['filterType']=='PRICE_FILTER'),0)} for x in d if x.get('quoteAsset')=='USDT' and x.get('status')=='TRADING' and x.get('contractType')=='PERPETUAL'});S['count']=len(meta)
-   for x in get('ticker/24hr'):
-    if x['symbol'] in meta:volumes[x['symbol']]=num(x.get('quoteVolume'))
+   S['error']=''
    print('REST',len(meta),len(S['quotes']),flush=True)
   except Exception as e:S['error']=str(e)[:150]
-  time.sleep(300)
+  time.sleep(3600)
 def wsloop():
  while True:
   try:
    def opened(w):S['status']='Binance WebSocket подключён'
    def message(w,raw):
-    j=json.loads(raw);d=j.get('data',[])
+    j=json.loads(raw);d=j.get('data',j) if isinstance(j,dict) else j
     for x in d if isinstance(d,list) else [d]:
      s=x.get('s')
      if s not in meta:continue
@@ -85,9 +84,9 @@ def wsloop():
      elif x.get('e')=='24hrMiniTicker':
       q.update(lastPrice=x.get('c'),amount24=x.get('q'),symbol=s)
       if time.time()-q.get('mark_time',0)<10:
-       S['ws_time']=time.time();tick(q,'WS')
+       S['ws_time']=time.time();S['error']='';tick(q,'WS')
    def error(w,e):S['error']=str(e)[:150]
-   websocket.WebSocketApp('wss://fstream.binance.com/stream?streams=!miniTicker@arr/!markPrice@arr@1s',on_open=opened,on_message=message,on_error=error).run_forever(ping_interval=30,ping_timeout=10)
+   websocket.WebSocketApp('wss://fstream.binance.com/market/stream?streams=!miniTicker@arr/!markPrice@arr@1s',on_open=opened,on_message=message,on_error=error).run_forever(ping_interval=30,ping_timeout=10)
   except Exception as e:S['error']=str(e)[:150]
   S['status']='Переподключение Binance';time.sleep(15)
 def books():
@@ -100,10 +99,12 @@ def books():
      rows=[(side,num(x[0]),num(x[1])*num(x[0])*size) for side in ('bids','asks') for x in d[side][:20]]
      med=st.median(x[2] for x in rows) if rows else 0
      with L:S['books'][s]={'time':time.time(),'walls':[{'side':a,'price':p,'usdt':v} for a,p,v in rows if v>=max(1000,med*5)]}
-    except Exception:pass
-    time.sleep(.4)
+    except Exception as e:
+     if getattr(e,'code',0) in (418,429):
+      time.sleep(900);break
+    time.sleep(2)
   except Exception:pass
-  time.sleep(5)
+  time.sleep(30)
 HTML="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAT FINGER HUNTER</title><style>body{background:#101827;color:#eee;font:15px system-ui;max-width:700px;margin:auto;padding:12px}article,section,details{background:#202d40;padding:12px;border-radius:12px;margin:10px 0}small{color:#bdc8d8}.LONG{color:#62df99}.SHORT{color:#ff8888}</style><h2>BINANCE FAT FINGER HUNTER PRO</h2><section id="status"></section><h3>Предварительные лимитные уровни</h3><div id="rows"></div><details><summary>Журнал и обучение</summary><div id="stats"></div><div id="journal"></div></details><small>Только аналитика. Уровни не являются выставленными ордерами. Касание цены не доказывает исполнение. Расходы условно 0,2%. Журнал в памяти. Стакан проверяется для 10 наиболее отклонённых инструментов. Ошибку трейдера установить невозможно.</small><script>
 const f=x=>Number(x).toLocaleString('ru-RU',{maximumSignificantDigits:9}),$=x=>document.getElementById(x);async function load(){try{let d=await(await fetch('/api')).json();$('status').textContent=d.status+' | Контрактов '+d.count+' | Котировок '+d.quotes+' | WebSocket '+(d.ws_time?Math.round(Date.now()/1000-d.ws_time)+'с назад':'нет данных')+' | '+d.error;$('rows').replaceChildren();for(let j of d.plans){let a=document.createElement('article'),b=document.createElement('b');b.className=j.side;b.textContent=j.symbol+' '+j.side;a.append(b);for(let [k,v] of [['Лимит',j.entry],['TP',j.tp],['SL',j.sl],['Чистый спред %',j.net],['RR',j.rr],['Отклонение %',j.deviation]]){let p=document.createElement('div');p.textContent=k+': '+f(v);a.append(p)}for(let w of j.walls||[]){let p=document.createElement('div');p.textContent='Крупная заявка '+w.side+' '+f(w.price)+' / '+f(w.usdt)+' USDT';a.append(p)}$('rows').append(a)}if(!d.plans.length)$('rows').textContent='Ожидание свежих данных';$('stats').textContent=Object.entries(d.stats).map(([k,v])=>k+'%: TP '+v.win+' / SL '+v.loss).join(' | ');$('journal').replaceChildren();for(let j of d.journal){let p=document.createElement('p');p.textContent=j.symbol+' '+j.side+' '+j.result+' '+f(j.entry);$('journal').append(p)}}catch(e){$('status').textContent='Ошибка связи'}}load();setInterval(load,2000)
 </script></html>"""
