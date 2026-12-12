@@ -65,7 +65,7 @@ def rest():
   try:
    d=get('exchangeInfo')['symbols']
    with L:
-    meta.clear();meta.update({x['symbol']:{'priceUnit':next((f['tickSize'] for f in x['filters'] if f['filterType']=='PRICE_FILTER'),0)} for x in d if x.get('quoteAsset')=='USDT' and x.get('status')=='TRADING' and x.get('contractType')=='PERPETUAL'});S['count']=len(meta)
+    meta.update({x['symbol']:{'priceUnit':next((f['tickSize'] for f in x['filters'] if f['filterType']=='PRICE_FILTER'),0)} for x in d if x.get('quoteAsset')=='USDT' and x.get('status')=='TRADING' and x.get('contractType')=='PERPETUAL'});S['count']=len(meta)
    S['error']=''
    print('REST',len(meta),len(S['quotes']),flush=True)
   except Exception as e:S['error']=str(e)[:150]
@@ -73,18 +73,22 @@ def rest():
 def wsloop():
  while True:
   try:
-   def opened(w):S['status']='Binance WebSocket подключён'
+   def opened(w):S['status']='Binance WS V1.3: ожидание данных'
    def message(w,raw):
     j=json.loads(raw);d=j.get('data',j) if isinstance(j,dict) else j
     for x in d if isinstance(d,list) else [d]:
      s=x.get('s')
-     if s not in meta:continue
+     if not s or not s.endswith('USDT') or '_' in s:continue
+     if s not in meta:
+      if x.get('e')!='markPriceUpdate':continue
+      with L:
+       meta[s]={'priceUnit':0};S['count']=len(meta)
      q=live.setdefault(s,{})
      if x.get('e')=='markPriceUpdate':q.update(fairPrice=x.get('p'),indexPrice=x.get('i'),mark_time=time.time())
      elif x.get('e')=='24hrMiniTicker':
       q.update(lastPrice=x.get('c'),amount24=x.get('q'),symbol=s)
       if time.time()-q.get('mark_time',0)<10:
-       S['ws_time']=time.time();S['error']='';tick(q,'WS')
+       S['ws_time']=time.time();S['status']='Binance WS V1.3: котировки поступают';tick(q,'WS')
    def error(w,e):S['error']=str(e)[:150]
    websocket.WebSocketApp('wss://fstream.binance.com/market/stream?streams=!miniTicker@arr/!markPrice@arr@1s',on_open=opened,on_message=message,on_error=error).run_forever(ping_interval=30,ping_timeout=10)
   except Exception as e:S['error']=str(e)[:150]
@@ -105,7 +109,7 @@ def books():
     time.sleep(2)
   except Exception:pass
   time.sleep(30)
-HTML="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAT FINGER HUNTER</title><style>body{background:#101827;color:#eee;font:15px system-ui;max-width:700px;margin:auto;padding:12px}article,section,details{background:#202d40;padding:12px;border-radius:12px;margin:10px 0}small{color:#bdc8d8}.LONG{color:#62df99}.SHORT{color:#ff8888}</style><h2>BINANCE FAT FINGER HUNTER PRO</h2><section id="status"></section><h3>Предварительные лимитные уровни</h3><div id="rows"></div><details><summary>Журнал и обучение</summary><div id="stats"></div><div id="journal"></div></details><small>Только аналитика. Уровни не являются выставленными ордерами. Касание цены не доказывает исполнение. Расходы условно 0,2%. Журнал в памяти. Стакан проверяется для 10 наиболее отклонённых инструментов. Ошибку трейдера установить невозможно.</small><script>
+HTML="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAT FINGER HUNTER</title><style>body{background:#101827;color:#eee;font:15px system-ui;max-width:700px;margin:auto;padding:12px}article,section,details{background:#202d40;padding:12px;border-radius:12px;margin:10px 0}small{color:#bdc8d8}.LONG{color:#62df99}.SHORT{color:#ff8888}</style><h2>BINANCE FAT FINGER HUNTER PRO V1.3</h2><section id="status"></section><h3>Предварительные лимитные уровни</h3><div id="rows"></div><details><summary>Журнал и обучение</summary><div id="stats"></div><div id="journal"></div></details><small>Только аналитика. Уровни не являются выставленными ордерами. Касание цены не доказывает исполнение. Расходы условно 0,2%. Журнал в памяти. REST и проверка стакана временно отключены из-за блокировки Binance. Список USDT perpetual формируется из потока mark price; точный шаг цены не подтверждён, уровни ориентировочные. Ошибку трейдера установить невозможно.</small><script>
 const f=x=>Number(x).toLocaleString('ru-RU',{maximumSignificantDigits:9}),$=x=>document.getElementById(x);async function load(){try{let d=await(await fetch('/api')).json();$('status').textContent=d.status+' | Контрактов '+d.count+' | Котировок '+d.quotes+' | WebSocket '+(d.ws_time?Math.round(Date.now()/1000-d.ws_time)+'с назад':'нет данных')+' | '+d.error;$('rows').replaceChildren();for(let j of d.plans){let a=document.createElement('article'),b=document.createElement('b');b.className=j.side;b.textContent=j.symbol+' '+j.side;a.append(b);for(let [k,v] of [['Лимит',j.entry],['TP',j.tp],['SL',j.sl],['Чистый спред %',j.net],['RR',j.rr],['Отклонение %',j.deviation]]){let p=document.createElement('div');p.textContent=k+': '+f(v);a.append(p)}for(let w of j.walls||[]){let p=document.createElement('div');p.textContent='Крупная заявка '+w.side+' '+f(w.price)+' / '+f(w.usdt)+' USDT';a.append(p)}$('rows').append(a)}if(!d.plans.length)$('rows').textContent='Ожидание свежих данных';$('stats').textContent=Object.entries(d.stats).map(([k,v])=>k+'%: TP '+v.win+' / SL '+v.loss).join(' | ');$('journal').replaceChildren();for(let j of d.journal){let p=document.createElement('p');p.textContent=j.symbol+' '+j.side+' '+j.result+' '+f(j.entry);$('journal').append(p)}}catch(e){$('status').textContent='Ошибка связи'}}load();setInterval(load,2000)
 </script></html>"""
 class H(BaseHTTPRequestHandler):
@@ -128,5 +132,5 @@ class H(BaseHTTPRequestHandler):
   self.send_response(200);self.send_header('Content-Type',m);self.send_header('Content-Length',str(len(d)));self.send_header('Cache-Control','no-store');self.end_headers()
   if body:self.wfile.write(d)
 if __name__=='__main__':
- for fn in (rest,wsloop,books):threading.Thread(target=fn,daemon=True).start()
+ for fn in (wsloop,):threading.Thread(target=fn,daemon=True).start()
  ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','10000'))),H).serve_forever()
