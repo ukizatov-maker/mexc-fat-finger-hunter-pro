@@ -36,8 +36,8 @@ def tick(x,source):
     win=sign*(p-j['tp'])>=0
     j.update(result='TP' if win else 'SL',exit=p,closed=now)
     k=str(j['band']);a=S['stats'].setdefault(k,{'win':0,'loss':0});a['win' if win else 'loss']+=1
-  if len(h)<10 or abs(mark-idx)/ref>.01 or num(x.get('amount24'))<100000:return
-  if now-lastplan.get(s,0)<60:return
+  if len(h)<3 or abs(mark-idx)/ref>.01 or num(x.get('amount24'))<100000:return
+  if now-lastplan.get(s,0)<10:return
   noise=st.median(abs(v) for _,v in h)
   options=[]
   for band in (2,3,5):
@@ -110,7 +110,7 @@ def books():
   except Exception:pass
   time.sleep(30)
 HTML="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAT FINGER HUNTER</title><style>body{background:#101827;color:#eee;font:15px system-ui;max-width:700px;margin:auto;padding:12px}article,section,details{background:#202d40;padding:12px;border-radius:12px;margin:10px 0}small{color:#bdc8d8}.LONG{color:#62df99}.SHORT{color:#ff8888}</style><h2>BINANCE FAT FINGER HUNTER PRO V1.3</h2><section id="status"></section><h3>Предварительные лимитные уровни</h3><div id="rows"></div><details><summary>Журнал и обучение</summary><div id="stats"></div><div id="journal"></div></details><small>Только аналитика. Уровни не являются выставленными ордерами. Касание цены не доказывает исполнение. Расходы условно 0,2%. Журнал в памяти. REST и проверка стакана временно отключены из-за блокировки Binance. Список USDT perpetual формируется из потока mark price; точный шаг цены не подтверждён, уровни ориентировочные. Ошибку трейдера установить невозможно.</small><script>
-const f=x=>Number(x).toLocaleString('ru-RU',{maximumSignificantDigits:9}),$=x=>document.getElementById(x);async function load(){try{let d=await(await fetch('/api')).json();$('status').textContent=d.status+' | Контрактов '+d.count+' | Котировок '+d.quotes+' | WebSocket '+(d.ws_time?Math.round(Date.now()/1000-d.ws_time)+'с назад':'нет данных')+' | '+d.error;$('rows').replaceChildren();for(let j of d.plans){let a=document.createElement('article'),b=document.createElement('b');b.className=j.side;b.textContent=j.symbol+' '+j.side;a.append(b);for(let [k,v] of [['Лимит',j.entry],['TP',j.tp],['SL',j.sl],['Чистый спред %',j.net],['RR',j.rr],['Отклонение %',j.deviation]]){let p=document.createElement('div');p.textContent=k+': '+f(v);a.append(p)}for(let w of j.walls||[]){let p=document.createElement('div');p.textContent='Крупная заявка '+w.side+' '+f(w.price)+' / '+f(w.usdt)+' USDT';a.append(p)}$('rows').append(a)}if(!d.plans.length)$('rows').textContent='Ожидание свежих данных';$('stats').textContent=Object.entries(d.stats).map(([k,v])=>k+'%: TP '+v.win+' / SL '+v.loss).join(' | ');$('journal').replaceChildren();for(let j of d.journal){let p=document.createElement('p');p.textContent=j.symbol+' '+j.side+' '+j.result+' '+f(j.entry);$('journal').append(p)}}catch(e){$('status').textContent='Ошибка связи'}}load();setInterval(load,2000)
+const f=x=>Number(x).toLocaleString('ru-RU',{maximumSignificantDigits:9}),$=x=>document.getElementById(x);async function load(){try{let d=await(await fetch('/api')).json();$('status').textContent=d.status+' | Контрактов '+d.count+' | Котировок '+d.quotes+' | WebSocket '+(d.ws_time?Math.round(Date.now()/1000-d.ws_time)+'с назад':'нет данных')+' | '+d.error;$('rows').replaceChildren();for(let j of d.plans){let a=document.createElement('article'),b=document.createElement('b');b.className=j.side;b.textContent=j.symbol+' '+j.side;a.append(b);for(let [k,v] of [['Лимит',j.entry],['TP',j.tp],['SL',j.sl],['Чистый спред %',j.net],['RR',j.rr],['Отклонение %',j.deviation]]){let p=document.createElement('div');p.textContent=k+': '+f(v);a.append(p)}for(let w of j.walls||[]){let p=document.createElement('div');p.textContent='Крупная заявка '+w.side+' '+f(w.price)+' / '+f(w.usdt)+' USDT';a.append(p)}$('rows').append(a)}if(!d.plans.length)$('rows').textContent='Ожидание свежих данных';$('stats').textContent=Object.entries(d.stats).map(([k,v])=>k+'%: TP '+v.win+' / SL '+v.loss).join(' | ');$('journal').replaceChildren();for(let j of d.journal){let p=document.createElement('p');p.textContent=j.symbol+' '+j.side+' '+j.result+' '+f(j.entry);$('journal').append(p)}}catch(e){$('status').textContent='Ошибка связи'}}load();setInterval(load,1000)
 </script></html>"""
 class H(BaseHTTPRequestHandler):
  def do_HEAD(self):self.reply(False)
@@ -123,7 +123,7 @@ class H(BaseHTTPRequestHandler):
    with L:
     now=time.time();plans=[]
     for j in S['plans'].values():
-     if j['expires']<now or now-S['ws_time']>15 or now-S['quotes'].get(j['symbol'],{}).get('time',0)>15:continue
+     if j['expires']<now or now-S['ws_time']>5 or now-S['quotes'].get(j['symbol'],{}).get('time',0)>5:continue
      b=S['books'].get(j['symbol'],{});plans.append({**j,'walls':b.get('walls',[]) if now-b.get('time',0)<30 else []})
     plans.sort(key=lambda j:abs(j['deviation']),reverse=True)
     d=json.dumps({'status':S['status'],'count':S['count'],'quotes':len(S['quotes']),'ws_time':S['ws_time'],'error':S['error'],'plans':plans[:30],'stats':S['stats'],'journal':S['journal'][-100:][::-1]}).encode()
