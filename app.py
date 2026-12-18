@@ -11,6 +11,46 @@ def get(p):
  with urlopen(Request('https://fapi.binance.com/fapi/v1/'+p,headers={'User-Agent':'Mozilla/5.0'}),timeout=12) as r:j=json.load(r)
  return j
 def num(x):return float(x or 0)
+P={'balance':1000.,'positions':{},'closed':[],'fees':0.,'peak':1000.,'dd':0.,'day':'','start':1000.}
+def equity():
+ return P['balance']+sum(z['qty']*z['sign']*(z['last']-z['entry']) for z in P['positions'].values())
+def paper_tick(s,p,now):
+ day=time.strftime('%Y-%m-%d',time.gmtime(now))
+ if day!=P['day']:P.update(day=day,start=equity())
+ z=P['positions'].get(s)
+ if z:
+  z['last']=p
+  sign=z['sign']
+  if sign*(p-z['sl'])<=0 or sign*(p-z['tp'])>=0 or now>=z['expires']:
+   reason='SL' if sign*(p-z['sl'])<=0 else 'TP' if sign*(p-z['tp'])>=0 else 'TIME'
+   ex=p*(1-sign*.0005)
+   fee=z['qty']*ex*.0005
+   gross=z['qty']*sign*(ex-z['entry'])
+   P['balance']+=gross-fee;P['fees']+=fee
+   P['closed'].append(dict(z,exit=ex,pnl=gross-fee-z['fee'],reason=reason,closed=now))
+   del P['positions'][s]
+ elif equity()>P['start']*.98:
+  paper_tick(s,p,now)
+  for j in S['journal']:
+   if j['symbol']!=s or j['result']!='PENDING' or j.get('paper_seen') or now>=j['expires']:continue
+   sign=j['sign'];entry=j['entry']
+   if sign*(p-entry)>=0:continue
+   j['paper_seen']=True
+   if sign*(p-j['sl'])<=0:continue
+   free=max(0,min(P['balance'],equity())-sum(z['qty']*z['entry'] for z in P['positions'].values()))
+   qty=min(equity()*.01/(abs(entry-j['sl'])+entry*.0015),free/(entry*1.0005),equity()*.25/entry)
+   if qty<=0:continue
+   fee=qty*entry*.0005
+   P['balance']-=fee;P['fees']+=fee
+   P['positions'][s]=dict(j,qty=qty,fee=fee,last=p,opened=now)
+   break
+ e=equity();P['peak']=max(P['peak'],e);P['dd']=max(P['dd'],100*(P['peak']-e)/P['peak'])
+def paper_summary(now):
+ e=equity();closed=P['closed'];wins=sum(z['pnl']>0 for z in closed);tokens={}
+ for z in closed:
+  a=tokens.setdefault(z['symbol'],{'count':0,'pnl':0});a['count']+=1;a['pnl']+=z['pnl']
+ return dict(balance=P['balance'],equity=e,pnl=e-1000,roi=(e-1000)/10,fees=P['fees'],drawdown=P['dd'],wins=wins,losses=sum(z['pnl']<0 for z in closed),count=len(closed),winrate=100*wins/len(closed) if closed else 0,paused=e<=P['start']*.98,periods={str(d):sum(z['pnl'] for z in closed if z['closed']>=now-d*86400) for d in (1,7,30)},tokens=tokens,opened=list(P['positions'].values()),closed=closed[-50:][::-1])
+
 def tick(x,source):
  s=x.get('symbol');now=time.time()
  if s not in meta:return
@@ -109,8 +149,8 @@ def books():
     time.sleep(2)
   except Exception:pass
   time.sleep(30)
-HTML="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAT FINGER HUNTER</title><style>body{background:#101827;color:#eee;font:15px system-ui;max-width:700px;margin:auto;padding:12px}article,section,details{background:#202d40;padding:12px;border-radius:12px;margin:10px 0}small{color:#bdc8d8}.LONG{color:#62df99}.SHORT{color:#ff8888}</style><h2>BINANCE FAT FINGER HUNTER PRO V1.3</h2><section id="status"></section><h3>Предварительные лимитные уровни</h3><div id="rows"></div><details><summary>Журнал и обучение</summary><div id="stats"></div><div id="journal"></div></details><small>Только аналитика. Уровни не являются выставленными ордерами. Касание цены не доказывает исполнение. Расходы условно 0,2%. Журнал в памяти. REST и проверка стакана временно отключены из-за блокировки Binance. Список USDT perpetual формируется из потока mark price; точный шаг цены не подтверждён, уровни ориентировочные. Ошибку трейдера установить невозможно.</small><script>
-const f=x=>Number(x).toLocaleString('ru-RU',{maximumSignificantDigits:9}),$=x=>document.getElementById(x);async function load(){try{let d=await(await fetch('/api')).json();$('status').textContent=d.status+' | Контрактов '+d.count+' | Котировок '+d.quotes+' | WebSocket '+(d.ws_time?Math.round(Date.now()/1000-d.ws_time)+'с назад':'нет данных')+' | '+d.error;$('rows').replaceChildren();for(let j of d.plans){let a=document.createElement('article'),b=document.createElement('b');b.className=j.side;b.textContent=j.symbol+' '+j.side+' | '+new Date(j.created*1000).toLocaleTimeString('ru-RU',{timeZone:'Europe/Minsk',hour12:false})+' (Минск)';a.append(b);for(let [k,v] of [['Лимит',j.entry],['TP',j.tp],['SL',j.sl],['Чистый спред %',j.net],['RR',j.rr],['Отклонение %',j.deviation]]){let p=document.createElement('div');p.textContent=k+': '+f(v);a.append(p)}for(let w of j.walls||[]){let p=document.createElement('div');p.textContent='Крупная заявка '+w.side+' '+f(w.price)+' / '+f(w.usdt)+' USDT';a.append(p)}$('rows').append(a)}if(!d.plans.length)$('rows').textContent='Ожидание свежих данных';$('stats').textContent=Object.entries(d.stats).map(([k,v])=>k+'%: TP '+v.win+' / SL '+v.loss).join(' | ');$('journal').replaceChildren();for(let j of d.journal){let p=document.createElement('p');p.textContent=j.symbol+' '+j.side+' '+j.result+' '+f(j.entry);$('journal').append(p)}}catch(e){$('status').textContent='Ошибка связи'}}load();setInterval(load,1000)
+HTML="""<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FAT FINGER HUNTER</title><style>body{background:#101827;color:#eee;font:15px system-ui;max-width:700px;margin:auto;padding:12px}article,section,details{background:#202d40;padding:12px;border-radius:12px;margin:10px 0}small{color:#bdc8d8}.LONG{color:#62df99}.SHORT{color:#ff8888}</style><h2>BINANCE FAT FINGER HUNTER PRO V1.3</h2><section id="status"></section><h3>Виртуальный депозит 1000 USDT</h3><section id="paper"></section><details><summary>Виртуальные сделки и токены</summary><div id="paperlog"></div></details><small>Симуляция x1, риск до 1%, дневной порог 2%, комиссия 0,05% за сторону, проскальзывание выхода 0,05%, без funding. Исполнение условное, данные сбрасываются при перезапуске.</small><h3>Предварительные лимитные уровни</h3><div id="rows"></div><details><summary>Журнал и обучение</summary><div id="stats"></div><div id="journal"></div></details><small>Только аналитика. Уровни не являются выставленными ордерами. Касание цены не доказывает исполнение. Расходы условно 0,2%. Журнал в памяти. REST и проверка стакана временно отключены из-за блокировки Binance. Список USDT perpetual формируется из потока mark price; точный шаг цены не подтверждён, уровни ориентировочные. Ошибку трейдера установить невозможно.</small><script>
+const f=x=>Number(x).toLocaleString('ru-RU',{maximumSignificantDigits:9}),$=x=>document.getElementById(x);async function load(){try{let d=await(await fetch('/api')).json();$('status').textContent=d.status+' | Контрактов '+d.count+' | Котировок '+d.quotes+' | WebSocket '+(d.ws_time?Math.round(Date.now()/1000-d.ws_time)+'с назад':'нет данных')+' | '+d.error;let v=d.paper;$('paper').textContent='Баланс: '+f(v.balance)+' USDT | Капитал: '+f(v.equity)+' | PnL: '+f(v.pnl)+' USDT ('+f(v.roi)+'%) | Сделки: '+v.count+' | TP/прибыль: '+v.wins+' | Убыток: '+v.losses+' | Win rate: '+f(v.winrate)+'% | Комиссии: '+f(v.fees)+' | Просадка: '+f(v.drawdown)+'% | 24ч/7д/30д: '+[1,7,30].map(k=>f(v.periods[k])).join(' / ')+(v.paused?' | Новые входы остановлены':'');$('paperlog').replaceChildren();for(let z of [...v.opened,...v.closed]){let p=document.createElement('p');p.textContent=z.symbol+' '+z.side+' '+(z.reason||'OPEN')+' | Вход '+f(z.entry)+' | PnL '+f(z.pnl??(z.qty*z.sign*(z.last-z.entry)-z.fee));$('paperlog').append(p)}for(let [s,t] of Object.entries(v.tokens)){let p=document.createElement('p');p.textContent=s+' | '+t.count+' | '+f(t.pnl)+' USDT';$('paperlog').append(p)};$('rows').replaceChildren();for(let j of d.plans){let a=document.createElement('article'),b=document.createElement('b');b.className=j.side;b.textContent=j.symbol+' '+j.side+' | '+new Date(j.created*1000).toLocaleTimeString('ru-RU',{timeZone:'Europe/Minsk',hour12:false})+' (Минск)';a.append(b);for(let [k,v] of [['Лимит',j.entry],['TP',j.tp],['SL',j.sl],['Чистый спред %',j.net],['RR',j.rr],['Отклонение %',j.deviation]]){let p=document.createElement('div');p.textContent=k+': '+f(v);a.append(p)}for(let w of j.walls||[]){let p=document.createElement('div');p.textContent='Крупная заявка '+w.side+' '+f(w.price)+' / '+f(w.usdt)+' USDT';a.append(p)}$('rows').append(a)}if(!d.plans.length)$('rows').textContent='Ожидание свежих данных';$('stats').textContent=Object.entries(d.stats).map(([k,v])=>k+'%: TP '+v.win+' / SL '+v.loss).join(' | ');$('journal').replaceChildren();for(let j of d.journal){let p=document.createElement('p');p.textContent=j.symbol+' '+j.side+' '+j.result+' '+f(j.entry);$('journal').append(p)}}catch(e){$('status').textContent='Ошибка связи'}}load();setInterval(load,1000)
 </script></html>"""
 class H(BaseHTTPRequestHandler):
  def do_HEAD(self):self.reply(False)
@@ -126,7 +166,7 @@ class H(BaseHTTPRequestHandler):
      if j['expires']<now or now-S['ws_time']>5 or now-S['quotes'].get(j['symbol'],{}).get('time',0)>5:continue
      b=S['books'].get(j['symbol'],{});plans.append({**j,'walls':b.get('walls',[]) if now-b.get('time',0)<30 else []})
     plans.sort(key=lambda j:abs(j['deviation']),reverse=True)
-    d=json.dumps({'status':S['status'],'count':S['count'],'quotes':len(S['quotes']),'ws_time':S['ws_time'],'error':S['error'],'plans':plans[:30],'stats':S['stats'],'journal':S['journal'][-100:][::-1]}).encode()
+    d=json.dumps({'status':S['status'],'count':S['count'],'quotes':len(S['quotes']),'ws_time':S['ws_time'],'error':S['error'],'paper':paper_summary(now),'plans':plans[:30],'stats':S['stats'],'journal':S['journal'][-100:][::-1]}).encode()
    m='application/json'
   else:self.send_error(404);return
   self.send_response(200);self.send_header('Content-Type',m);self.send_header('Content-Length',str(len(d)));self.send_header('Cache-Control','no-store');self.end_headers()
